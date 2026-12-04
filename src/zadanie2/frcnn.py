@@ -100,7 +100,7 @@ def train():
     sched = torch.optim.lr_scheduler.LambdaLR(
         opt, lambda e: min(1, (e + 1) / WARMUP_EPOCHS) * ((1 - e / EPOCHS) * (1 - LRF) + LRF))
 
-    history, best = [], -1
+    history, best, best_epoch = [], -1, 0
     for epoch in range(1, EPOCHS + 1):
         model.train()
         total = 0
@@ -120,10 +120,13 @@ def train():
                         "recall": m["R"], "mAP50": m["mAP50"]})
         pd.DataFrame(history).to_csv(out / "results.csv", index=False)
         if m["mAP50"] > best:
-            best = m["mAP50"]
+            best, best_epoch = m["mAP50"], epoch
             torch.save(model.state_dict(), out / "best.pt")
         print(f"epoch {epoch}/{EPOCHS}  loss {history[-1]['train_loss']:.4f}  "
               f"P {m['P']:.3f}  R {m['R']:.3f}  mAP50 {m['mAP50']:.3f}")
+        if epoch - best_epoch >= PATIENCE:
+            print(f"early stopping: no improvement for {PATIENCE} epochs, best epoch {best_epoch}")
+            break
 
 
 def load():
