@@ -16,3 +16,13 @@ WEIGHT_DECAY = 5e-4
 WARMUP_EPOCHS = 3
 PATIENCE = 20  # early stopping: stop after 20 epochs without improvement on val
 SEED = 42
+
+
+def select_device():
+    import torch
+
+    if torch.cuda.is_available():
+        return torch.device("cuda", torch.cuda.current_device())
+    if torch.backends.mps.is_available():
+        return torch.device("mps")
+    return torch.device("cpu")

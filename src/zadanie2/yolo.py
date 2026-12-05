@@ -14,8 +14,10 @@ AUG = dict(
 
 
 def train(augment: bool):
+    device = select_device()
     YOLO("yolov8s.pt").train(
         data=str(DATASET / "data.yaml"),
+        device=device, deterministic=device.type != "mps",
         epochs=EPOCHS, imgsz=IMGSZ, batch=BATCH, optimizer="SGD", lr0=LR0, lrf=LRF,
         momentum=MOMENTUM, weight_decay=WEIGHT_DECAY, warmup_epochs=WARMUP_EPOCHS, patience=PATIENCE, seed=SEED,
         project=str(RUNS), name="yolov8s_aug" if augment else "yolov8s_noaug", exist_ok=True,

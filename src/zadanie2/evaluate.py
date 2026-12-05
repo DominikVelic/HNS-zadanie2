@@ -1,9 +1,12 @@
+from tempfile import TemporaryDirectory
+
 import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+import yaml
 from ultralytics import YOLO
 
 from . import frcnn
@@ -13,7 +16,7 @@ YOLO_RUNS = ["yolov8s_noaug", "yolov8s_aug"]
 SPLITS = {"val": "valid", "test": "test"}
 
 
-def plot_frcnn_pr(m, split):
+def plot_frcnn_pr(m, split, output):
     """PR curve per class + mean, like ultralytics' PR_curve.png."""
     recall = np.linspace(0, 1, 101)
     for i, c in enumerate(m["classes"]):
@@ -22,7 +25,7 @@ def plot_frcnn_pr(m, split):
              label=f"all classes mAP50={m['mAP50']:.3f}")
     plt.xlabel("Recall"), plt.ylabel("Precision"), plt.xlim(0, 1), plt.ylim(0, 1.02)
     plt.title(f"Faster R-CNN - Precision-Recall ({split})"), plt.legend(loc="lower left")
-    plt.savefig(RUNS / "eval" / f"frcnn_{split}_PR_curve.png", dpi=150), plt.close()
+    plt.savefig(output / f"frcnn_{split}_PR_curve.png", dpi=150), plt.close()
 
 
 def plot_learning_curves():
@@ -45,21 +48,59 @@ def plot_learning_curves():
     plt.savefig(RUNS / "eval" / "val_mAP50_comparison.png", dpi=150), plt.close()
 
 
+def evaluate_split(data_yaml, folder, split, output, dataset_split):
+    rows = []
+    device = select_device()
+    for run in YOLO_RUNS:
+        b = YOLO(RUNS / run / "weights" / "best.pt").val(
+            data=str(data_yaml), split=dataset_split, imgsz=IMGSZ, batch=BATCH, device=device,
+            project=str(output), name=f"{run}_{split}", exist_ok=True).box
+        rows.append({"model": run, "split": split, "Precision": b.mp, "Recall": b.mr, "mAP50": b.map50})
+
+    m = frcnn.evaluate(frcnn.load(), frcnn.loader(folder))
+    plot_frcnn_pr(m, split, output)
+    rows.append({"model": "frcnn", "split": split, "Precision": m["P"], "Recall": m["R"], "mAP50": m["mAP50"]})
+    return rows
+
+
+def save_metrics(rows, output):
+    table = pd.DataFrame(rows)
+    table.to_csv(output / "metrics.csv", index=False)
+    print(table.round(3).to_string(index=False))
+
+
 def run():
-    (RUNS / "eval").mkdir(parents=True, exist_ok=True)
+    output = RUNS / "eval"
+    output.mkdir(parents=True, exist_ok=True)
     rows = []
     for split, folder in SPLITS.items():
-        for run in YOLO_RUNS:  # ultralytics saves PR_curve.png etc. to runs/eval/<run>_<split>/
-            b = YOLO(RUNS / run / "weights" / "best.pt").val(
-                data=str(DATASET / "data.yaml"), split=split, imgsz=IMGSZ, batch=BATCH,
-                project=str(RUNS / "eval"), name=f"{run}_{split}", exist_ok=True).box
-            rows.append({"model": run, "split": split, "Precision": b.mp, "Recall": b.mr, "mAP50": b.map50})
-
-        m = frcnn.evaluate(frcnn.load(), frcnn.loader(DATASET / folder))
-        plot_frcnn_pr(m, split)
-        rows.append({"model": "frcnn", "split": split, "Precision": m["P"], "Recall": m["R"], "mAP50": m["mAP50"]})
-
+        rows.extend(evaluate_split(DATASET / "data.yaml", DATASET / folder, split, output, split))
     plot_learning_curves()
-    table = pd.DataFrame(rows)
-    table.to_csv(RUNS / "eval" / "metrics.csv", index=False)
-    print(table.round(3).to_string(index=False))
+    save_metrics(rows, output)
+
+
+def run_custom(folder):
+    images = frcnn.WasherDataset(folder).images
+    if not images:
+        raise SystemExit(f"No JPG, JPEG, or PNG images found in {folder / 'images'}")
+    for image in images:
+        label = folder / "labels" / f"{image.stem}.txt"
+        if not label.is_file():
+            raise SystemExit(f"Missing annotation for {image.name}: {label}")
+
+    checkpoints = [RUNS / run / "weights" / "best.pt" for run in YOLO_RUNS]
+    checkpoints.append(RUNS / "frcnn" / "best.pt")
+    missing = [str(path) for path in checkpoints if not path.is_file()]
+    if missing:
+        raise SystemExit("Missing trained checkpoints:\n" + "\n".join(missing))
+
+    # Ultralytics requires train and val entries when validating the dataset YAML.
+    # Only the test split is evaluated here.
+    config = {"path": str(folder), "train": "images", "val": "images", "test": "images", "names": NAMES}
+    output = RUNS / "eval_custom"
+    output.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory() as temp_dir:
+        data_yaml = Path(temp_dir) / "data.yaml"
+        data_yaml.write_text(yaml.safe_dump(config), encoding="utf-8")
+        rows = evaluate_split(data_yaml, folder, "custom", output, "test")
+    save_metrics(rows, output)

@@ -209,3 +209,29 @@ Rozdiely v mAP50 medzi modelmi sú 2–4 percentuálne body, pri testovacej mno�
 - **Augmentácia** pri YOLO zabránila preučeniu a zlepšila výsledky na testovacích dátach (mAP50 0,941 → 0,955, recall 0,945 → 0,966). Na validačných dátach však bol lepší model bez augmentácie a sieť s augmentáciou potrebovala na tréning 2,5× viac času. Pri takomto malom a homogénnom datasete nie je prínos augmentácie jednoznačný.
 - Najťažšou triedou pre všetky modely je `excess_material`. Ide o najmenej zastúpenú triedu, ktorej by najviac pomohli ďalšie anotované obrazy.
 - Pre nasadenie na linke by bol vhodnejší YOLOv8s s augmentáciou: je o niečo menej presný, ale výrazne rýchlejší a má najvyšší recall. Ak rýchlosť nie je dôležitá, najpresnejší je Faster R-CNN.
+
+## 8. Samostatný test na vlastných fotografiách podložiek
+
+### 8.1 Dáta a postup
+
+Z 10 vlastných fotografií skupín podložiek vzniklo 232 výrezov s rozmerom 512 × 512 px. Osem fotografií obsahovalo po 25 označených pozícií, dve po 16. Defekty boli ručne označené ohraničujúcimi rámčekmi vo formáte YOLO. Množina obsahuje 48 výrezov bez anotovaného defektu a 303 anotácií. Z toho je 74 zárezov, 101 jamiek, 42 prevýšení materiálu a 86 škrabancov. Dva pohľady môžu zachytávať tú istú podložku, preto počet výrezov nevyjadruje počet nezávislých kusov.
+
+Príkaz `uv run zadanie2 eval-custom` vyhodnotil uložené modely na výrezoch z `dataset/custom/` bez ďalšieho trénovania. Výsledky sú v `runs/eval_custom/metrics.csv`. Na priame porovnanie používame aj výsledky z dodanej testovacej množiny z aktuálneho vyhodnotenia v `runs/eval/metrics.csv`. Kapitola 6 zachytáva pôvodný experiment.
+
+### 8.2 Výsledky a porovnanie
+
+| Model | Precision (vlastné) | Recall (vlastné) | mAP50 (vlastné) | mAP50 (dodané) |
+|---|---:|---:|---:|---:|
+| YOLOv8s bez augmentácie | 0,337 | 0,260 | 0,172 | 0,936 |
+| YOLOv8s s augmentáciou | 0,518 | 0,406 | 0,374 | 0,944 |
+| Faster R-CNN | **0,583** | **0,540** | **0,512** | **0,969** |
+
+Na vlastných fotografiách mal najvyššie hodnoty všetkých troch metrík **Faster R-CNN**. Jeho recall 0,540 však ukazuje, že pri vyhodnotenom nastavení zostala podstatná časť defektov nezachytená. Augmentácia zvýšila mAP50 modelu YOLOv8s na vlastných fotografiách o **20,2 percentuálneho bodu**, z 0,172 na 0,374. Na dodanej testovacej množine bol rozdiel 0,8 percentuálneho bodu.
+
+### 8.3 Analýza chýb
+
+Pri YOLOv8s s augmentáciou bolo AP50 najnižšie pre jamky (0,204) a prevýšenia materiálu (0,260). Vyššie AP50 dosiahli zárezy (0,506) a škrabance (0,526). Pri malých jamkách môže aj mierny posun rámčeka znížiť prekryv s anotáciou pod hranicu 0,50 IoU.
+
+Vlastné fotografie sa od dodanej množiny líšia osvetlením, pozadím a kompozíciou. Pri kontrole predikcií sa objavili aj prípady, keď detektor vyhodnotil ručne písané označenia pri podložkách ako prevýšenie materiálu. Po spresnení výrezov a anotácií stúplo mAP50 oproti prvému vyhodnoteniu vlastných fotografií z 0,154 na 0,172, z 0,334 na 0,374 a z 0,452 na 0,512 pri jednotlivých modeloch v poradí tabuľky. Ide o zmenu vyhodnocovacích dát. Váhy modelov ostali rovnaké.
+
+Výsledky z dodanej testovacej množiny teda dávajú výrazne priaznivejší obraz než výsledky na vlastných fotografiách. Na týchto snímkach pomohla augmentácia modelu YOLOv8s a najlepšie výsledky dosiahol Faster R-CNN. Súhrnné metriky neposkytujú údaje o spoľahlivosti pri nasadení v iných snímacích podmienkach.

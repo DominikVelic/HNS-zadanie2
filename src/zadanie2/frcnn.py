@@ -13,7 +13,7 @@ from torchvision.transforms import v2
 
 from .config import *
 
-DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+DEVICE = select_device()
 
 AUG = v2.Compose([
     v2.RandomHorizontalFlip(),
@@ -39,7 +39,9 @@ class WasherDataset(Dataset):
         img = tv_tensors.Image(decode_image(str(path), mode=ImageReadMode.RGB))
         h, w = img.shape[-2:]
         label = path.parent.parent / "labels" / f"{path.stem}.txt"
-        a = np.loadtxt(label, ndmin=2).reshape(-1, 5) if label.exists() else np.zeros((0, 5))
+        lines = label.read_text(encoding="utf-8").splitlines() if label.exists() else []
+        annotations = [line for line in lines if line.partition("#")[0].strip()]
+        a = np.loadtxt(annotations, ndmin=2).reshape(-1, 5) if annotations else np.zeros((0, 5))
         xc, yc, bw, bh = (a[:, 1:] * [w, h, w, h]).T
         boxes = np.stack([xc - bw / 2, yc - bh / 2, xc + bw / 2, yc + bh / 2], 1)
         target = {
@@ -59,8 +61,9 @@ def loader(folder: Path, augment=False, shuffle=False):
     return DataLoader(WasherDataset(folder, augment), BATCH, shuffle=shuffle, num_workers=4, collate_fn=collate)
 
 
-def build_model():
-    model = fasterrcnn_resnet50_fpn_v2(weights="DEFAULT", min_size=IMGSZ, max_size=IMGSZ, box_score_thresh=0.001)
+def build_model(weights="DEFAULT"):
+    model = fasterrcnn_resnet50_fpn_v2(weights=weights, weights_backbone=None, min_size=IMGSZ,
+                                        max_size=IMGSZ, box_score_thresh=0.001)
     in_features = model.roi_heads.box_predictor.cls_score.in_features
     model.roi_heads.box_predictor = FastRCNNPredictor(in_features, len(NAMES) + 1)
     return model.to(DEVICE)
@@ -72,7 +75,7 @@ def evaluate(model, dl):
     model.eval()
     metric = MeanAveragePrecision(iou_thresholds=[0.5], class_metrics=True, extended_summary=True)
     for imgs, targets in dl:
-        with torch.autocast(DEVICE.type, dtype=torch.bfloat16):
+        with torch.autocast(DEVICE.type, dtype=torch.bfloat16, enabled=DEVICE.type != "mps"):
             preds = model([im.to(DEVICE) for im in imgs])
         metric.update([{"boxes": p["boxes"].float().cpu(), "scores": p["scores"].float().cpu(),
                         "labels": p["labels"].cpu()} for p in preds],
@@ -107,7 +110,7 @@ def train():
         for imgs, targets in train_dl:
             imgs = [im.to(DEVICE) for im in imgs]
             targets = [{k: v.to(DEVICE) for k, v in t.items()} for t in targets]
-            with torch.autocast(DEVICE.type, dtype=torch.bfloat16):
+            with torch.autocast(DEVICE.type, dtype=torch.bfloat16, enabled=DEVICE.type != "mps"):
                 loss = sum(model(imgs, targets).values())
             opt.zero_grad()
             loss.backward()
@@ -130,6 +133,6 @@ def train():
 
 
 def load():
-    model = build_model()
+    model = build_model(weights=None)
     model.load_state_dict(torch.load(RUNS / "frcnn" / "best.pt", map_location=DEVICE))
     return model.eval()
