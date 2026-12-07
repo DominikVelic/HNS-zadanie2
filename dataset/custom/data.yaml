@@ -1,0 +1,13 @@
+train: ../train/images
+val: ../valid/images
+test: ../test/images
+
+nc: 4
+names: ['burr', 'circular_cavity', 'excess_material', 'scratch']
+
+roboflow:
+  workspace: dominiks-workspace-9mck4
+  project: hns-zadanie2
+  version: 1
+  license: CC BY 4.0
+  url: https://universe.roboflow.com/dominiks-workspace-9mck4/hns-zadanie2/dataset/1

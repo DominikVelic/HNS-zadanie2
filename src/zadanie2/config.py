@@ -6,7 +6,7 @@ RUNS = ROOT / "runs"
 NAMES = ["burr", "circular_cavity", "excess_material", "scratch"]  # order from dataset/data.yaml
 
 # Hyperparameters shared by YOLO and Faster R-CNN (optimizer: SGD for both)
-EPOCHS = 100
+EPOCHS = 120
 IMGSZ = 512
 BATCH = 8
 LR0 = 0.01  # initial learning rate
@@ -14,7 +14,7 @@ LRF = 0.01  # final lr = LR0 * LRF, linear decay
 MOMENTUM = 0.937
 WEIGHT_DECAY = 5e-4
 WARMUP_EPOCHS = 3
-PATIENCE = 20  # early stopping: stop after 20 epochs without improvement on val
+PATIENCE = 40  # early stopping
 SEED = 42
 
 

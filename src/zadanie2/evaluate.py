@@ -51,10 +51,11 @@ def plot_learning_curves():
 def evaluate_split(data_yaml, folder, split, output, dataset_split):
     rows = []
     device = select_device()
-    for run in YOLO_RUNS:
+    for i, run in enumerate(YOLO_RUNS):
+        print(f"Run {i}: {run}")
         b = YOLO(RUNS / run / "weights" / "best.pt").val(
             data=str(data_yaml), split=dataset_split, imgsz=IMGSZ, batch=BATCH, device=device,
-            project=str(output), name=f"{run}_{split}", exist_ok=True).box
+            project=str(output), name=f"{run}_{split}", exist_ok=True, rect=False).box
         rows.append({"model": run, "split": split, "Precision": b.mp, "Recall": b.mr, "mAP50": b.map50})
 
     m = frcnn.evaluate(frcnn.load(), frcnn.loader(folder))

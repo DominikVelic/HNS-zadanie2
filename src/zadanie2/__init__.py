@@ -7,7 +7,25 @@ def main():
                         choices=["yolo", "frcnn", "eval", "eval-custom", "all"])
     cmd = parser.parse_args().command
 
-    if cmd == "eval-custom":
+    if cmd in ("yolo", "all"):
+        from . import yolo
+        print("----------------------------------------------------- STARTING YOLO TRAINING WITH NO AUGMENTATION -----------------------------------------------------")
+        yolo.train(augment=False)
+        print("----------------------------------------------------- STARTING YOLO TRAINING WITH AUGMENTATION -----------------------------------------------------")
+        yolo.train(augment=True)
+
+    if cmd in ("frcnn", "all"):
+        from . import frcnn
+
+        print("----------------------------------------------------- STARTING FRCNN TRAINING -----------------------------------------------------")
+        frcnn.train()
+    if cmd in ("eval", "all"):
+        from . import evaluate
+
+        print("----------------------------------------------------- STARTING EVALUATION -----------------------------------------------------")
+        evaluate.run()
+
+    if cmd in ("eval-custom", "all"):
         from .config import DATASET
 
         folder = DATASET / "custom"
@@ -15,18 +33,5 @@ def main():
             parser.error("dataset/custom must contain images/ and labels/ directories")
         from . import evaluate
 
+        print("----------------------------------------------------- STARTING CUSTOM IMAGES EVALUATION -----------------------------------------------------")
         evaluate.run_custom(folder)
-
-    if cmd in ("yolo", "all"):
-        from . import yolo
-
-        yolo.train(augment=False)
-        yolo.train(augment=True)
-    if cmd in ("frcnn", "all"):
-        from . import frcnn
-
-        frcnn.train()
-    if cmd in ("eval", "all"):
-        from . import evaluate
-
-        evaluate.run()

@@ -1,3 +1,7 @@
+---
+geometry: "a4paper, left=1.5cm, right=1.5cm, top=2cm, bottom=2cm"
+---
+
 # Hlboké neurónové siete 2026 – Zadanie č. 2
 
 **Detekcia defektov podložiek: YOLOv8 (bez a s augmentáciou) vs. Faster R-CNN**
@@ -13,7 +17,7 @@ Natrénovať detektor YOLO, ktorý na snímkach podložiek deteguje 4 typy defek
 | `burr` | zárez |
 | `excess_material` | prevýšenie materiálu |
 
-Podľa zadania sa YOLO trénuje **bez augmentácie a s augmentáciou**, aby bol vidieť vplyv augmentácie. Na porovnanie sa s rovnakými spoločnými hyperparametrami trénuje **Faster R-CNN**. Pre obe siete sa vyhodnocujú Precision, Recall a mAP50 na validačných a testovacích dátach, priebehy učenia a precision-recall krivky.
+Podľa zadania sa YOLO trénuje **bez augmentácie a s augmentáciou**, aby bol vidieť vplyv augmentácie. Na porovnanie sa s rovnakými spoločnými hyperparametrami trénuje **Faster R-CNN**. Pre obe siete sa vyhodnocujú Precision, Recall a mAP50 na validačných a testovacích dátach, priebehy učenia a precision-recall krivky. Modely sa nakoniec samostatne otestujú na vlastných fotografiách podložiek.
 
 ## 2. Dataset
 
@@ -25,7 +29,7 @@ Dataset `tp26_detection` (Roboflow, export vo formáte YOLO) je už rozdelený n
 | valid | 104 | 46 | 36 | 24 | 15 | 28 |
 | test | 111 | 46 | 34 | 30 | 16 | 30 |
 
-Čísla pri triedach sú počty označených objektov (bounding boxov). Približne 43 % obrazov tvoria podložky bez defektu, ktoré majú prázdny súbor s anotáciami. Detektor sa na nich učí, že pri bežnom povrchu podložky nemá hlásiť nič. Najmenej zastúpená trieda je `excess_material` (44 objektov v trénovacej množine), čo sa prejavuje aj na výsledkoch (pozri kap. 6).
+Čísla pri triedach sú počty označených objektov (bounding boxov). Približne 43 % obrazov tvoria podložky bez defektu, ktoré majú prázdny súbor s anotáciami. Detektor sa na nich učí, že pri bežnom povrchu podložky nemá hlásiť nič. Najmenej zastúpená trieda je `excess_material` (44 objektov v trénovacej množine), čo sa prejavuje aj na výsledkoch (pozri kap. 6.3).
 
 ## 3. Implementácia
 
@@ -36,18 +40,19 @@ Kód je v balíku `src/zadanie2/`:
 | `config.py` | cesty, názvy tried a spoločné hyperparametre |
 | `yolo.py` | trénovanie YOLOv8s bez a s augmentáciou (knižnica ultralytics) |
 | `frcnn.py` | dataset, model Faster R-CNN, trénovacia slučka a vyhodnotenie (torchvision, torchmetrics) |
-| `evaluate.py` | vyhodnotenie všetkých modelov na val a test, PR krivky, priebehy učenia, tabuľka metrík |
+| `evaluate.py` | vyhodnotenie všetkých modelov na val, test a vlastných fotografiách, PR krivky, priebehy učenia, tabuľka metrík |
 
 Spustenie:
 
 ```bash
-uv run zadanie2            # všetko: yolo + frcnn + eval
+uv run zadanie2            # všetko: yolo + frcnn + eval + eval-custom
 uv run zadanie2 yolo       # len YOLO (bez aj s augmentáciou)
 uv run zadanie2 frcnn      # len Faster R-CNN
-uv run zadanie2 eval       # len vyhodnotenie
+uv run zadanie2 eval       # len vyhodnotenie na val a test
+uv run zadanie2 eval-custom  # len vyhodnotenie na vlastných fotografiách
 ```
 
-Výsledky sa ukladajú do `runs/`: `runs/yolov8s_noaug/`, `runs/yolov8s_aug/`, `runs/frcnn/` a `runs/eval/`.
+Výsledky sa ukladajú do `runs/`: `runs/yolov8s_noaug/`, `runs/yolov8s_aug/`, `runs/frcnn/`, `runs/eval/` a `runs/eval_custom/`.
 
 ### 3.1 Modely
 
@@ -68,8 +73,8 @@ Rovnaké spoločné hyperparametre pre YOLO aj Faster R-CNN (`config.py`):
 | Plán kroku učenia | lineárny pokles z `lr0` na `lr0 · 0,01` | rovnaký plán v oboch sieťach |
 | Warmup | 3 epochy | postupný nábeh kroku učenia, aby náhodne inicializované hlavy nerozbili predtrénované váhy |
 | Weight decay | 0,0005 | L2 regularizácia |
-| Max. počet epoch | 100 | |
-| Early stopping | 20 epoch bez zlepšenia | zastaví tréning, keď sa validačná metrika prestane zlepšovať; ukladá sa najlepší model (`best.pt`) |
+| Max. počet epoch | 120 | sieť s augmentáciou konverguje pomaly a potrebuje viac epoch |
+| Early stopping | 40 epoch bez zlepšenia | pri kratšom čakaní (10 epoch) sa tréning s augmentáciou zastavil predčasne, už v 25. epoche; zastaví tréning, keď sa validačná metrika prestane zlepšovať; ukladá sa najlepší model (`best.pt`) |
 | Seed | 42 | reprodukovateľnosť |
 
 Kritérium early stoppingu sa mierne líši: ultralytics používa fitness = 0,1 · mAP50 + 0,9 · mAP50-95, pri Faster R-CNN sa sleduje validačné mAP50.
@@ -86,12 +91,13 @@ YOLO sa trénuje dvakrát, s rovnakými hyperparametrami, líši sa iba augment�
 | Horizontálne / vertikálne prevrátenie | 0 / 0 | 0,5 / 0,5 |
 | Mozaika (4 obrazy v jednom) | 0 | 1,0 (posledných 10 epoch vypnutá) |
 | MixUp | 0 | 0,1 |
+| Rozmazanie (Albumentations `Blur`, max. jadro 7) | 0 | pravdepodobnosť 0,5 |
 
-Podložky sú okrúhle, takže prevrátenie a rotácia nemenia význam anotácie. Augmentácia farby (HSV) pokrýva rozdielne osvetlenie a farbu podložiek v datasete (strieborné, žlté, tmavé).
+Podložky sú okrúhle, takže prevrátenie a rotácia nemenia význam anotácie. Augmentácia farby (HSV) pokrýva rozdielne osvetlenie a farbu podložiek v datasete (strieborné, žlté, tmavé). Rozmazanie napodobňuje menej ostré fotografie z mobilu. Pri behu bez augmentácie sú vypnuté aj predvolené transformácie Albumentations (`augmentations=[]`).
 
-Faster R-CNN sa trénuje s augmentáciou (`torchvision.transforms.v2`), ktorá zodpovedá YOLO behu s augmentáciou, okrem mozaiky a MixUp, ktoré torchvision nemá: horizontálne a vertikálne prevrátenie, `RandomAffine` (±15°, posun 10 %, mierka 0,5–1,5) a `ColorJitter`. Transformácie v2 posúvajú bounding boxy spolu s obrazom a boxy, ktoré vypadnú z obrazu, sa odstránia (`SanitizeBoundingBoxes`).
+Faster R-CNN sa trénuje s augmentáciou (`torchvision.transforms.v2`), ktorá zodpovedá YOLO behu s augmentáciou, okrem mozaiky, MixUp a rozmazania, ktoré sa tu nepoužívajú: horizontálne a vertikálne prevrátenie, `RandomAffine` (±15°, posun 10 %, mierka 0,5–1,5) a `ColorJitter`. Transformácie v2 posúvajú bounding boxy spolu s obrazom a boxy, ktoré vypadnú z obrazu, sa odstránia (`SanitizeBoundingBoxes`).
 
-## 6. Výsledky
+## 6. Výsledky na dodanom datasete
 
 ### 6.1 Priebehy učenia
 
@@ -99,53 +105,53 @@ Faster R-CNN sa trénuje s augmentáciou (`torchvision.transforms.v2`), ktorá z
 
 ![YOLO bez augmentácie](runs/yolov8s_noaug/results.png)
 
-Sieť sa učí veľmi rýchlo: mAP50 presiahne 0,9 už okolo 20. epochy. Najlepší výsledok je v **44. epoche**, potom early stopping ukončil tréning v **64. epoche**. Trénovacia strata ďalej plynulo klesá (box loss 0,19 na konci), ale validačná box loss sa po približne 45. epoche zastaví na hodnote okolo 0,71. Rastúci rozdiel medzi trénovacou a validačnou stratou je znak začínajúceho preučenia: sieť si zapamätáva trénovacie obrazy a validačné výsledky sa už nezlepšujú. Tréning trval 3,3 minúty.
+Sieť sa učí veľmi rýchlo, val mAP50 prvýkrát prekročí 0,9 už v 13. epoche. Najlepší model je zo **71. epochy** a early stopping ukončil tréning v **111. epoche**. Trénovacia box loss klesá až na 0,10, ale validačná sa zhruba od 50. epochy drží okolo 0,75. Tento rozdiel je znakom preučenia: sieť sa ďalej prispôsobuje trénovacím obrazom, no validačné výsledky sa už nezlepšujú.
 
 **YOLOv8s s augmentáciou** (`runs/yolov8s_aug/results.png`)
 
 ![YOLO s augmentáciou](runs/yolov8s_aug/results.png)
 
-Učenie je pomalšie a trénovacia strata je vyššia (box loss 1,08 na konci), pretože augmentované obrazy sú pre sieť ťažšie a v každej epoche iné. Sieť sa nepreučí: validačná strata klesá spolu s trénovacou počas celého tréningu. Early stopping sa nespustil, prešlo všetkých 100 epoch a najlepší model je z **96. epochy**. Skok vo validačných metrikách aj stratách okolo 90. epochy je spôsobený vypnutím mozaiky v posledných 10 epochách (`close_mosaic`): sieť vtedy vidí obrazy, ktoré sa podobajú na validačné. mAP50-95 ešte rastie, takže sieť pri 100 epochách nekonvergovala úplne. Tréning trval 8,3 minúty.
+Učenie je pomalšie a metriky viac kolíšu, pretože sieť vidí v každej epoche inak upravené obrazy. Val mAP50 prekročí 0,9 až v 52. epoche. Trénovacia box loss je na konci 1,13 a validačná 0,85, takže preučenie nevidno. Trénovacia strata je vyššia preto, že sa počíta na ťažších, augmentovaných obrazoch. Najlepší model je zo **115. epochy** zo 120 a early stopping sa nespustil. V posledných 10 epochách, keď je mozaika vypnutá, trénovacia strata ešte viditeľne klesla. mAP50-95 rástlo až do konca, dlhší tréning by teda mohol ešte pomôcť.
 
 **Faster R-CNN** (`runs/eval/frcnn_learning_curves.png`)
 
 ![Faster R-CNN priebeh učenia](runs/eval/frcnn_learning_curves.png)
 
-Trénovacia strata klesá rýchlo počas prvých 5 epoch a potom už len pomaly. Validačné metriky sú okolo 0,8 už po 5. epoche a najlepšie val mAP50 (**0,936**) dosiahne sieť v **20. epoche**. Potom sa metriky už nezlepšujú, iba kolíšu medzi 0,83 a 0,92, a early stopping ukončil tréning v **40. epoche**. Recall kolíše viac ako precision, pretože validačná množina má len 103 objektov a každý nenájdený defekt zníži recall približne o 1 %. Faster R-CNN konverguje v epochách najrýchlejšie zo všetkých troch modelov. Pomáha tomu predtrénovaný dvojstupňový detektor, ktorý pracuje s navrhnutými oblasťami a nepotrebuje sa učiť lokalizáciu od začiatku. Jedna epocha je však výrazne pomalšia ako pri YOLO.
+Trénovacia strata prudko klesá počas prvých 7 epoch, potom už len pomaly. Najlepšie val mAP50 (**0,923**) dosiahla sieť v **11. epoche**. Ďalej mAP50 iba kolísalo medzi 0,80 a 0,92 a early stopping ukončil tréning v **51. epoche**.
 
 **Porovnanie validačného mAP50 počas tréningu** (`runs/eval/val_mAP50_comparison.png`)
 
 ![Porovnanie val mAP50](runs/eval/val_mAP50_comparison.png)
 
-YOLO bez augmentácie a Faster R-CNN dosiahnu val mAP50 okolo 0,9 za 10–20 epoch. YOLO s augmentáciou sa učí pomalšie a hranicu 0,9 dosiahne až okolo 65. epochy.
+YOLO bez augmentácie a Faster R-CNN sa k hodnote 0,9 dostanú za 10 až 15 epoch, YOLO s augmentáciou ich dobehne až v druhej polovici tréningu.
 
 ### 6.2 Metriky na validačných a testovacích dátach
 
-Metriky najlepšieho modelu (`best.pt`) každého behu (`runs/eval/metrics.csv`):
+Metriky najlepšieho modelu (`best.pt`) z každého behu (`runs/eval/metrics.csv`):
 
 | Model | Dáta | Precision | Recall | mAP50 |
-|---|---|---|---|---|
-| YOLOv8s bez augmentácie | val | 0,906 | 0,915 | 0,936 |
-| YOLOv8s s augmentáciou | val | 0,889 | **0,948** | 0,900 |
-| Faster R-CNN | val | **0,915** | 0,930 | **0,936** |
-| YOLOv8s bez augmentácie | test | 0,949 | 0,945 | 0,941 |
-| YOLOv8s s augmentáciou | test | 0,941 | **0,966** | 0,955 |
-| Faster R-CNN | test | **0,956** | 0,930 | **0,975** |
+|---|---|---:|---:|---:|
+| YOLOv8s bez augmentácie | val | 0,889 | 0,922 | **0,934** |
+| YOLOv8s s augmentáciou | val | 0,862 | 0,907 | 0,886 |
+| Faster R-CNN | val | **0,894** | **0,930** | 0,923 |
+| YOLOv8s bez augmentácie | test | 0,920 | 0,918 | 0,937 |
+| YOLOv8s s augmentáciou | test | **0,972** | **0,966** | **0,969** |
+| Faster R-CNN | test | 0,955 | 0,930 | 0,957 |
 
-AP50 jednotlivých tried:
+AP50 jednotlivých tried pre YOLO:
 
 | Model | Dáta | burr | circular_cavity | excess_material | scratch |
-|---|---|---|---|---|---|
-| YOLOv8s bez augmentácie | val | 0,920 | 0,940 | 0,908 | 0,977 |
-| YOLOv8s s augmentáciou | val | 0,915 | 0,865 | 0,869 | 0,950 |
-| Faster R-CNN | val | 0,978 | 0,902 | 0,889 | 0,975 |
-| YOLOv8s bez augmentácie | test | 0,957 | 1,000 | 0,817 | 0,988 |
-| YOLOv8s s augmentáciou | test | 0,991 | 1,000 | 0,830 | 1,000 |
-| Faster R-CNN | test | 0,986 | 0,991 | 0,921 | 1,000 |
+|---|---|---:|---:|---:|---:|
+| YOLOv8s bez augmentácie | val | 0,948 | 0,955 | 0,897 | 0,937 |
+| YOLOv8s s augmentáciou | val | 0,757 | 0,955 | 0,885 | 0,946 |
+| YOLOv8s bez augmentácie | test | 0,974 | 0,988 | 0,791 | 0,996 |
+| YOLOv8s s augmentáciou | test | 0,950 | 1,000 | 0,927 | 1,000 |
 
-Precision a Recall sú uvedené v bode krivky s najvyšším F1 skóre (kompromis medzi P a R). Pri YOLO ich počíta ultralytics, pri Faster R-CNN sa počítajú z PR krivky z knižnice torchmetrics (101 bodov recallu). mAP50 počítajú obe knižnice rovnakým spôsobom (101-bodová interpolácia pri IoU 0,5), Precision a Recall sú preto medzi YOLO a Faster R-CNN porovnateľné len približne.
+Poznámky k meraniu:
 
-**Na veľkosť rozdielov treba dávať pozor.** Testovacia množina má len 110 objektov a trieda `excess_material` iba 16. Jeden nenájdený alebo navyše detegovaný objekt teda zmení AP tejto triedy o niekoľko percent a celkové mAP50 približne o 1 percentuálny bod. Každý model bol trénovaný iba raz (jeden seed), takže rozdiely 1–2 percentuálne body nie sú štatisticky preukazné.
+- **Precision a Recall** sú uvedené v bode s najvyšším F1 skóre. Pri YOLO ich počíta ultralytics, pri Faster R-CNN sa odčítavajú zo 101-bodovej PR krivky z torchmetrics, preto sú medzi sieťami porovnateľné len približne.
+- **`rect=False`:** ultralytics pri samostatnej validácii štandardne pridáva okolo obrazov 512 × 512 sivý okraj. Faster R-CNN ho nedostáva, preto je vo všetkých záverečných vyhodnoteniach vypnutý. Validácia počas tréningu okraj používala, a tak sa hodnoty v grafoch učenia mierne líšia od tabuľky. Najviac sa to prejavilo pri YOLO s augmentáciou na validačných dátach (0,936 s okrajom, 0,886 bez neho).
+- **Veľkosť rozdielov:** testovacia množina má 110 objektov a trieda `excess_material` iba 16. Jeden objekt tak posunie recall tejto triedy o približne 6 percentuálnych bodov (p. b.). Každý model bol navyše trénovaný len raz, preto rozdiely niekoľkých p. b. nemožno považovať za preukázané.
 
 ### 6.3 Precision-recall krivky (testovacie dáta)
 
@@ -153,85 +159,104 @@ Precision a Recall sú uvedené v bode krivky s najvyšším F1 skóre (kompromi
 |---|---|---|
 | ![](runs/eval/yolov8s_noaug_test/BoxPR_curve.png) | ![](runs/eval/yolov8s_aug_test/BoxPR_curve.png) | ![](runs/eval/frcnn_test_PR_curve.png) |
 
-PR krivka ukazuje presnosť (precision) pri rastúcom recalle, keď sa postupne znižuje prah istoty detekcie. Plocha pod krivkou je AP. Ideálny detektor má krivku v pravom hornom rohu (P = 1 pri R = 1).
+PR krivka ukazuje, ako sa mení precision pri rastúcom recalle, keď sa postupne znižuje prah istoty. Plocha pod krivkou je AP, ideálna krivka prechádza pravým horným rohom.
 
-- Všetky tri modely majú precision 1,0 až do recallu okolo 0,4–0,7: najistejšie detekcie sú vždy správne.
-- Triedy `circular_cavity` a `scratch` sú takmer dokonalé (AP 0,99–1,0) pri všetkých modeloch. Jamky majú výrazný kruhový tvar a škrabance výrazný podlhovastý tvar.
-- Najťažšia trieda je **`excess_material`**: jej krivka padá na nulu pri recalle okolo 0,88 pri oboch YOLO modeloch, teda 2 zo 16 objektov YOLO nenájde vôbec. Faster R-CNN dosiahne recall až 0,94 a má najvyššie AP tejto triedy (0,921 oproti 0,817 a 0,830). Ide o najmenej zastúpenú triedu v trénovacích dátach (44 objektov) a prevýšenie materiálu sa na podložke ťažšie odlišuje od odleskov.
-- Pri vysokom recalle priemerná krivka všetkých modelov klesá (pri YOLO bez augmentácie až na 0,43), lebo posledné ťažké objekty sa dajú zachytiť len pri nízkom prahu istoty, kde pribúdajú falošné detekcie.
+- `circular_cavity` a `scratch` zvládajú všetky tri modely takmer bezchybne.
+- Najťažšia je trieda **`excess_material`**, ktorá je v trénovacích dátach zastúpená najmenej (44 objektov). YOLO bez augmentácie nájde najviac 14 zo 16 objektov, s augmentáciou 15 zo 16. Faster R-CNN nájde posledný objekt až pri veľmi nízkej precision (okolo 0,04).
+- YOLO s augmentáciou si drží precision blízko 1 až po recall okolo 0,94, čomu zodpovedá najvyššie mAP50.
 
 PR krivky na validačných dátach sú v `runs/eval/yolov8s_*_val/BoxPR_curve.png` a `runs/eval/frcnn_val_PR_curve.png`.
 
-### 6.4 Vplyv augmentácie
+## 7. Samostatný test na vlastných fotografiách
+
+### 7.1 Dáta a postup
+
+Z 10 vlastných fotografií skupín podložiek (osem po 25 kusov, dve po 16) vzniklo **232 výrezov** s rozmerom 512 × 512 px. Defekty boli ručne označené v nástroji Roboflow. Rámčeky defekt tesne obopínajú, aby spôsob označenia zodpovedal trénovacím, validačným a testovacím dátam. Žiadny z výrezov sa nepoužil na trénovanie.
+
+| Výrezy | z toho bez defektu | burr | circular_cavity | excess_material | scratch | Spolu objektov |
+|---:|---:|---:|---:|---:|---:|---:|
+| 232 | 48 | 76 | 113 | 42 | 89 | 320 |
+
+Tá istá podložka môže byť na viacerých fotografiách, počet výrezov preto nezodpovedá počtu rôznych kusov. Vyhodnotenie sa spúšťa príkazom `uv run zadanie2 eval-custom` a výsledky sú v `runs/eval_custom/`.
+
+### 7.2 Výsledky
+
+| Model | Precision | Recall | mAP50 (vlastné) | mAP50 (test) | Pokles |
+|---|---:|---:|---:|---:|---:|
+| YOLOv8s bez augmentácie | 0,589 | 0,427 | 0,428 | 0,937 | −50,9 p. b. |
+| YOLOv8s s augmentáciou | 0,609 | 0,662 | 0,628 | **0,969** | −34,1 p. b. |
+| Faster R-CNN | **0,611** | **0,730** | **0,669** | 0,957 | **−28,8 p. b.** |
+
+| AP50 tried (vlastné) | burr | circular_cavity | excess_material | scratch |
+|---|---:|---:|---:|---:|
+| YOLOv8s bez augmentácie | 0,257 | 0,634 | 0,251 | 0,572 |
+| YOLOv8s s augmentáciou | 0,489 | 0,701 | 0,592 | 0,729 |
+
+| YOLOv8s bez augmentácie | YOLOv8s s augmentáciou | Faster R-CNN |
+|---|---|---|
+| ![](runs/eval_custom/yolov8s_noaug_custom/BoxPR_curve.png) | ![](runs/eval_custom/yolov8s_aug_custom/BoxPR_curve.png) | ![](runs/eval_custom/frcnn_custom_PR_curve.png) |
+
+Ukážka pre YOLOv8s s augmentáciou, vľavo anotácie, vpravo predikcie:
+
+| Anotácie | Predikcie |
+|---|---|
+| ![](runs/eval_custom/yolov8s_aug_custom/val_batch1_labels.jpg) | ![](runs/eval_custom/yolov8s_aug_custom/val_batch1_pred.jpg) |
+
+### 7.3 Analýza chýb
+
+- **Iné podmienky snímania.** Vlastné fotografie majú iné osvetlenie, pozadie aj uhol pohľadu a výrezy z fotografie celej skupiny sú menej ostré. Všetky modely preto oproti testovacím dátam výrazne klesli.
+- **Najťažšia trieda je `burr`.** Pri YOLO s augmentáciou aj pri Faster R-CNN má najhoršiu PR krivku. Pri YOLO bez augmentácie je na tom podobne zle aj `excess_material`.
+- **Ručne písané čísla.** Pri niektorých podložkách je na papieri číslo napísané fixkou. YOLO s augmentáciou ho na kontrolovaných ukážkach viackrát označilo za `burr` alebo `excess_material`.
+- **Falošné poplachy na dobrých podložkách.** Aspoň jednu detekciu s istotou nad 0,25 malo zo 48 výrezov bez defektu 13 pri YOLO bez augmentácie, 18 pri YOLO s augmentáciou a 27 pri Faster R-CNN. Na 46 dobrých podložkách z testovacích dát to bolo 0, 0 a 1.
+
+## 8. Vplyv augmentácie
 
 | | YOLO bez augmentácie | YOLO s augmentáciou |
-|---|---|---|
-| Najlepšia epocha / koniec tréningu | 44 / 64 (early stopping) | 96 / 100 |
-| Čas tréningu | 3,3 min | 8,3 min |
-| val mAP50 | **0,936** | 0,900 |
-| test mAP50 | 0,941 | **0,955** |
-| test Recall | 0,945 | **0,966** |
-| Rozdiel train/val box loss na konci | 0,19 / 0,72 (preučenie) | 1,08 / 0,94 (bez preučenia) |
+|---|---:|---:|
+| Najlepšia epocha / koniec tréningu | 71 / 111 | 115 / 120 |
+| Box loss na konci (train / val) | 0,10 / 0,76 | 1,13 / 0,85 |
+| val mAP50 | **0,934** | 0,886 |
+| test mAP50 | 0,937 | **0,969** |
+| vlastné fotografie mAP50 | 0,428 | **0,628** |
 
-Augmentácia **nepriniesla jednoznačné zlepšenie**. Na validačných dátach je lepší model bez augmentácie (o 3,6 b.), na testovacích model s augmentáciou (o 1,4 b.). Augmentácia však jasne zmenila spôsob, akým sa sieť učí:
+1. **Na dodanom datasete nie je prínos jednoznačný.** Na testovacích dátach je lepší model s augmentáciou (o 3,2 p. b.), na validačných model bez nej (o 4,9 p. b.). Rozdiel na validačných dátach spôsobuje najmä trieda `burr` (0,757 oproti 0,948). Dodané obrazy sú si navzájom podobné, takže aj preučený model na nich funguje dobre.
+2. **Na vlastných fotografiách augmentácia výrazne pomohla.** mAP50 stúplo o **20,0 p. b.** a recall z 0,427 na 0,662. Zlepšili sa všetky štyri triedy, najviac `excess_material` a `burr`.
+3. **Augmentácia obmedzila preučenie.** Sieť videla rôzne farby, mierky, natočenia a rozmazanie, preto je menej viazaná na vzhľad trénovacích fotografií. Cenou je pomalšia konvergencia.
 
-1. **Regularizácia:** bez augmentácie sa sieť preučí. Trénovacia strata klesne až na 0,19, ale validačná sa zastaví na 0,72 a early stopping ukončí tréning v 64. epoche. S augmentáciou je trénovacia aj validačná strata podobná a obe klesajú počas celého tréningu.
-2. **Lepšia generalizácia:** model s augmentáciou má na testovacích dátach vyšší recall (0,966 oproti 0,945) a vyššie AP pri `burr` a `scratch`. Testovacie dáta sú pre oba modely nové, takže tento rozdiel lepšie ukazuje schopnosť generalizovať. Validačné dáta vplývali na výber najlepšej epochy a early stopping.
-3. **Pomalšia konvergencia:** s augmentáciou sieť potrebuje viac epoch. Val mAP50 rastie ešte v 96. epoche a mAP50-95 sa zvýšil najmä v posledných 10 epochách po vypnutí mozaiky. Dlhší tréning (napr. 150–200 epoch) by pravdepodobne priniesol ďalšie zlepšenie.
+Podiel jednotlivých augmentácií sa samostatne neskúmal.
 
-Dataset je homogénny: podložky sú snímané rovnakým zariadením, z rovnakého uhla a vždy v strede obrazu. Testovacie obrazy sú preto veľmi podobné trénovacím a preučený model bez augmentácie na nich stále funguje dobre. Prínos augmentácie by bol väčší pri obrazoch z iných podmienok, napríklad pri vlastných fotkách podložiek nafotených mobilom.
+## 9. Porovnanie YOLO a Faster R-CNN
 
-### 6.5 Porovnanie YOLO a Faster R-CNN
-
-Faster R-CNN bol trénovaný s rovnakými spoločnými hyperparametrami ako YOLO (SGD, lr0 = 0,01, lineárny pokles, warmup 3 epochy, batch 8, obraz 512, max. 100 epoch, early stopping 20) a s augmentáciou. Priamo porovnateľný je preto najmä s YOLO s augmentáciou.
+Faster R-CNN používa rovnaké spoločné hyperparametre a podobnú augmentáciu, priamo porovnateľný je preto s YOLO s augmentáciou.
 
 | | YOLOv8s s augmentáciou | Faster R-CNN |
-|---|---|---|
-| Typ detektora | jednostupňový | dvojstupňový (RPN + ROI hlava) |
+|---|---:|---:|
+| Typ detektora | jednostupňový | dvojstupňový |
 | Parametre | 11,1 M | 43,3 M |
-| Najlepšia epocha | 96 | 20 |
-| val mAP50 | 0,900 | **0,936** |
-| test mAP50 | 0,955 | **0,975** |
-| test Precision / Recall | 0,941 / **0,966** | **0,956** / 0,930 |
-| test AP50 `excess_material` | 0,830 | **0,921** |
+| Najlepšia epocha / koniec tréningu | 115 / 120 | 11 / 51 |
+| val mAP50 | 0,886 | **0,923** |
+| test mAP50 | **0,969** | 0,957 |
+| vlastné fotografie mAP50 | 0,628 | **0,669** |
+| vlastné fotografie Recall | 0,662 | **0,730** |
+| dobré vlastné podložky s falošným poplachom | **18 / 48** | 27 / 48 |
 
-- **Presnosť:** Faster R-CNN má najvyššie mAP50 na validačných aj testovacích dátach. Najväčší rozdiel je pri najťažšej triede `excess_material`, ktorú dvojstupňový detektor zachytí lepšie vďaka spresneniu navrhnutých oblastí v druhom stupni. Pri ostatných triedach sú modely takmer rovnaké.
-- **Precision vs. recall:** Faster R-CNN má vyššiu precision (menej falošných detekcií), YOLO s augmentáciou vyšší recall (menej prehliadnutých defektov). Pri kontrole kvality, kde je horšie prehliadnuť chybnú podložku ako vyradiť dobrú, je vyšší recall výhodou.
-- **Rýchlosť učenia:** Faster R-CNN dosiahol najlepší výsledok už v 20. epoche, YOLO s augmentáciou až v 96. Jedna epocha Faster R-CNN je však výrazne pomalšia (približne 4× viac parametrov).
-- **Rýchlosť inferencie:** YOLOv8s spracuje obraz za ~4,5 ms (RTX 3060 Laptop, pri vyhodnotení), čo je vhodné aj na detekciu v reálnom čase na výrobnej linke. Faster R-CNN je výrazne pomalší.
+### Prečo je Faster R-CNN na vlastných fotografiách lepší
 
-Rozdiely v mAP50 medzi modelmi sú 2–4 percentuálne body, pri testovacej množine so 110 objektmi teda zodpovedajú niekoľkým objektom (pozri poznámku v kap. 6.2).
+Faster R-CNN **nie je lepší všade**: na testovacích dátach vedie YOLO s augmentáciou o 1,2 p. b. Na vlastných fotografiách má Faster R-CNN mAP50 vyššie o 4,1 p. b. Precision majú oba modely prakticky rovnakú (0,611 a 0,609), rozdiel je v **recalle**: Faster R-CNN nájde viac defektov. Pravdepodobné dôvody:
 
-## 7. Záver
+1. **Dva stupne detekcie.** Region Proposal Network najprv navrhne oblasti, kde by mohol byť objekt. Druhý stupeň z každej oblasti vyreže príznaky, určí triedu a ešte raz spresní rámček. YOLO predikuje triedu aj rámček v jednom prechode. Druhé spresnenie môže pomôcť pri malých defektoch, kde o uznaní detekcie (IoU ≥ 0,5) rozhoduje niekoľko pixelov.
+2. **Väčšia predtrénovaná sieť.** Má približne 4× viac parametrov a chrbticu ResNet-50 s FPN. Bohatšie príznaky z COCO sa môžu lepšie preniesť na fotografie s iným vzhľadom.
+3. **Skorý najlepší model.** Najlepšie váhy sú už z 11. epochy, sieť sa teda menej prispôsobila trénovacím obrazom.
 
-- Všetky tri detektory zvládajú úlohu veľmi dobre: na testovacích dátach dosahujú **mAP50 0,94–0,98** a precision aj recall nad 0,93.
-- Najlepšie mAP50 má **Faster R-CNN** (val 0,936, test 0,975), najmä vďaka lepšej detekcii triedy `excess_material`.
-- **Augmentácia** pri YOLO zabránila preučeniu a zlepšila výsledky na testovacích dátach (mAP50 0,941 → 0,955, recall 0,945 → 0,966). Na validačných dátach však bol lepší model bez augmentácie a sieť s augmentáciou potrebovala na tréning 2,5× viac času. Pri takomto malom a homogénnom datasete nie je prínos augmentácie jednoznačný.
-- Najťažšou triedou pre všetky modely je `excess_material`. Ide o najmenej zastúpenú triedu, ktorej by najviac pomohli ďalšie anotované obrazy.
-- Pre nasadenie na linke by bol vhodnejší YOLOv8s s augmentáciou: je o niečo menej presný, ale výrazne rýchlejší a má najvyšší recall. Ak rýchlosť nie je dôležitá, najpresnejší je Faster R-CNN.
+Ide o vysvetlenie na základe architektúry a priebehu učenia. Vplyv jednotlivých faktorov sme samostatnými pokusmi neoverovali a výsledok vychádza z jedného tréningu každého modelu.
 
-## 8. Samostatný test na vlastných fotografiách podložiek
+Vyšší recall má aj nevýhodu: Faster R-CNN častejšie hlási defekt na dobrej podložke.
 
-### 8.1 Dáta a postup
+## 10. Záver
 
-Z 10 vlastných fotografií skupín podložiek vzniklo 232 výrezov s rozmerom 512 × 512 px. Osem fotografií obsahovalo po 25 označených pozícií, dve po 16. Defekty boli ručne označené ohraničujúcimi rámčekmi vo formáte YOLO. Množina obsahuje 48 výrezov bez anotovaného defektu a 303 anotácií. Z toho je 74 zárezov, 101 jamiek, 42 prevýšení materiálu a 86 škrabancov. Dva pohľady môžu zachytávať tú istú podložku, preto počet výrezov nevyjadruje počet nezávislých kusov.
-
-Príkaz `uv run zadanie2 eval-custom` vyhodnotil uložené modely na výrezoch z `dataset/custom/` bez ďalšieho trénovania. Výsledky sú v `runs/eval_custom/metrics.csv`. Na priame porovnanie používame aj výsledky z dodanej testovacej množiny z aktuálneho vyhodnotenia v `runs/eval/metrics.csv`. Kapitola 6 zachytáva pôvodný experiment.
-
-### 8.2 Výsledky a porovnanie
-
-| Model | Precision (vlastné) | Recall (vlastné) | mAP50 (vlastné) | mAP50 (dodané) |
-|---|---:|---:|---:|---:|
-| YOLOv8s bez augmentácie | 0,337 | 0,260 | 0,172 | 0,936 |
-| YOLOv8s s augmentáciou | 0,518 | 0,406 | 0,374 | 0,944 |
-| Faster R-CNN | **0,583** | **0,540** | **0,512** | **0,969** |
-
-Na vlastných fotografiách mal najvyššie hodnoty všetkých troch metrík **Faster R-CNN**. Jeho recall 0,540 však ukazuje, že pri vyhodnotenom nastavení zostala podstatná časť defektov nezachytená. Augmentácia zvýšila mAP50 modelu YOLOv8s na vlastných fotografiách o **20,2 percentuálneho bodu**, z 0,172 na 0,374. Na dodanej testovacej množine bol rozdiel 0,8 percentuálneho bodu.
-
-### 8.3 Analýza chýb
-
-Pri YOLOv8s s augmentáciou bolo AP50 najnižšie pre jamky (0,204) a prevýšenia materiálu (0,260). Vyššie AP50 dosiahli zárezy (0,506) a škrabance (0,526). Pri malých jamkách môže aj mierny posun rámčeka znížiť prekryv s anotáciou pod hranicu 0,50 IoU.
-
-Vlastné fotografie sa od dodanej množiny líšia osvetlením, pozadím a kompozíciou. Pri kontrole predikcií sa objavili aj prípady, keď detektor vyhodnotil ručne písané označenia pri podložkách ako prevýšenie materiálu. Po spresnení výrezov a anotácií stúplo mAP50 oproti prvému vyhodnoteniu vlastných fotografií z 0,154 na 0,172, z 0,334 na 0,374 a z 0,452 na 0,512 pri jednotlivých modeloch v poradí tabuľky. Ide o zmenu vyhodnocovacích dát. Váhy modelov ostali rovnaké.
-
-Výsledky z dodanej testovacej množiny teda dávajú výrazne priaznivejší obraz než výsledky na vlastných fotografiách. Na týchto snímkach pomohla augmentácia modelu YOLOv8s a najlepšie výsledky dosiahol Faster R-CNN. Súhrnné metriky neposkytujú údaje o spoľahlivosti pri nasadení v iných snímacích podmienkach.
+- Na dodaných testovacích dátach fungujú všetky tri detektory veľmi dobre (**mAP50 0,94 až 0,97**). Najlepší je **YOLOv8s s augmentáciou** (0,969).
+- Na vlastných fotografiách výsledky klesli na **0,43 až 0,67**. Najlepší je **Faster R-CNN** (0,669), tesne za ním YOLOv8s s augmentáciou (0,628).
+- **Augmentácia** mala na dodanom datasete nejednoznačný vplyv, na vlastných fotografiách však zvýšila mAP50 modelu YOLO o 20 p. b. Jej hlavným prínosom je lepšia generalizácia na iné podmienky snímania.
+- Vysoké skóre na testovacích dátach nezaručuje rovnakú úspešnosť na iných fotografiách.
+- Celkovo je najlepším kompromisom **YOLOv8s s augmentáciou**: je menší a na vlastných fotografiách má menej falošných poplachov na dobrých podložkách. Ak je najdôležitejšie neprehliadnuť defekt, vhodnejší je Faster R-CNN.
+- Ďalšie zlepšenie by mohli priniesť fotografie z rôznych podmienok v trénovacích dátach, viac príkladov `excess_material` a fotenie na čistom papieri bez popisov.
